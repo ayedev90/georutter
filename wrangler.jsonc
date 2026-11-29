@@ -1,0 +1,23 @@
+{
+  "name": "georutter-production",
+  "main": "./site/_worker.js",
+  "compatibility_date": "2026-11-29",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "GEORUTTER_PERMANENT_ASSET_REDIRECTS": "true"
+  },
+  "analytics_engine_datasets": [
+    {
+      "binding": "GEORUTTER_ANALYTICS",
+      "dataset": "georutter_api"
+    }
+  ],
+  "assets": {
+    "directory": "./site",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/*/*", "/index.html", "/about", "/methodology"]
+  }
+}

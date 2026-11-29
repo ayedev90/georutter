@@ -21,15 +21,17 @@ async function recordRead(request, status, env) {
 
   const url = new URL(request.url);
   const userAgent = request.headers.get("User-Agent") ?? "";
-  if (url.hostname !== "georutter.org"
-      || userAgent.startsWith("GeoRutter-Deploy-Check")) return "skipped";
+  const isSmokeTest = userAgent === "GeoRutter-Metrics-Smoke";
+  if (url.hostname !== (env.GEORUTTER_PREVIEW_HOST ?? "georutter.org")
+      || userAgent.startsWith("GeoRutter-Deploy-Check")
+      || (env.GEORUTTER_PREVIEW_HOST && !isSmokeTest)) return "skipped";
 
   const localized = url.pathname.match(localizedPath);
   const format = trackedPath.test(url.pathname) ? "json" : (localized || guidePath.test(url.pathname)) ? "html" : null;
   if (!format) return "skipped";
 
   if (!env.GEORUTTER_ANALYTICS) return "binding-missing";
-  const client = userAgent === "GeoRutter-Metrics-Smoke"
+  const client = isSmokeTest
     ? "smoke-test"
     : userAgent.match(knownClient)?.[1].toLowerCase() ?? "unknown";
   const detectedCountry = request.cf?.country;
@@ -58,7 +60,10 @@ async function recordRead(request, status, env) {
 export default {
   async fetch(request, env, ctx) {
     const asset = await env.ASSETS.fetch(request);
-    const path = new URL(request.url).pathname;
+    if (asset.status === 307 && env.GEORUTTER_PERMANENT_ASSET_REDIRECTS === "true") {
+      return new Response(asset.body, { status: 308, headers: asset.headers });
+    }
+    const { hostname, pathname: path } = new URL(request.url);
     if (asset.status !== 404 || !path.startsWith("/v1/")) {
       const analytics = recordRead(request, asset.status, env);
       if (request.headers.get("User-Agent") === "GeoRutter-Metrics-Smoke") {
@@ -79,12 +84,13 @@ export default {
       topics: "/v1/topics.json",
       request_guide: requestGuide,
     });
-    return new Response(request.method === "HEAD" ? null : body, {
-      status: 404,
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        "Access-Control-Allow-Origin": "*",
-      },
+    const headers = new Headers({
+      "Content-Type": "application/json; charset=utf-8",
+      "Access-Control-Allow-Origin": "*",
     });
+    if (hostname === env.GEORUTTER_PREVIEW_HOST) {
+      headers.set("X-Robots-Tag", "noindex, nofollow");
+    }
+    return new Response(request.method === "HEAD" ? null : body, { status: 404, headers });
   },
 };
