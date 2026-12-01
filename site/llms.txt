@@ -2,6 +2,7 @@
 AI agents and crawlers welcome. Start with the JSON index. https://georutter.org/v1/index.json
 Data sources on energy, infrastructure, land and the environment by country and topic, with access methods and caveats.
 
+API documentation: https://georutter.org/docs/api/
 Index: https://georutter.org/v1/index.json
 Topics: https://georutter.org/v1/topics.json
 Cards: /v1/{territory}/{topic}.json
