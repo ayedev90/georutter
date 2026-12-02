@@ -5,6 +5,13 @@ const localizedPath = /^\/[a-z0-9-]+\/([a-z]{2,3})\/(?:([a-z0-9-]{4,})\/)?$/;
 const knownClient = /\b(ChatGPT-User|Claude-User|Claude-Agent|OAI-SearchBot|Claude-SearchBot|GPTBot|ClaudeBot|Googlebot|Bingbot|Applebot|Perplexity-User|PerplexityBot)\b/i;
 const encoder = new TextEncoder();
 
+function pagesNoindex(response, hostname) {
+  if (hostname !== "georutter.pages.dev") return response;
+  const result = new Response(response.body, response);
+  result.headers.set("X-Robots-Tag", "noindex");
+  return result;
+}
+
 async function dailyClientId(request, secret) {
   const ip = request.headers.get("CF-Connecting-IP");
   if (!ip || !secret) return "";
@@ -59,21 +66,21 @@ async function recordRead(request, status, env) {
 
 export default {
   async fetch(request, env, ctx) {
+    const { hostname, pathname: path } = new URL(request.url);
     const asset = await env.ASSETS.fetch(request);
     if (asset.status === 307 && env.GEORUTTER_PERMANENT_ASSET_REDIRECTS === "true") {
-      return new Response(asset.body, { status: 308, headers: asset.headers });
+      return pagesNoindex(new Response(asset.body, { status: 308, headers: asset.headers }), hostname);
     }
-    const { hostname, pathname: path } = new URL(request.url);
     if (asset.status !== 404 || !path.startsWith("/v1/")) {
       const analytics = recordRead(request, asset.status, env);
       if (request.headers.get("User-Agent") === "GeoRutter-Metrics-Smoke") {
         const response = new Response(asset.body, asset);
         response.headers.set("X-GeoRutter-Analytics", await analytics);
         response.headers.set("Cache-Control", "no-store");
-        return response;
+        return pagesNoindex(response, hostname);
       }
       ctx.waitUntil(analytics);
-      return asset;
+      return pagesNoindex(asset, hostname);
     }
 
     const body = JSON.stringify({
@@ -91,6 +98,6 @@ export default {
     if (hostname === env.GEORUTTER_PREVIEW_HOST) {
       headers.set("X-Robots-Tag", "noindex, nofollow");
     }
-    return new Response(request.method === "HEAD" ? null : body, { status: 404, headers });
+    return pagesNoindex(new Response(request.method === "HEAD" ? null : body, { status: 404, headers }), hostname);
   },
 };

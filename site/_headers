@@ -1,2 +1,5 @@
+https://georutter.pages.dev/*
+  X-Robots-Tag: noindex
+
 /v1/*
   Access-Control-Allow-Origin: *
