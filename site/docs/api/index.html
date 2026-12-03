@@ -41,6 +41,7 @@ PY</code></pre>
   }
 }</code></pre>
   <p>The server supports the 2026-07-28 protocol and the Streamable HTTP versions 2025-11-25, 2025-06-18 and 2025-03-26. Server-to-server clients may connect without an <code>Origin</code> header; browser requests with an <code>Origin</code> are accepted only from the same origin.</p>
+  <p>Tool calls are limited to approximately 3,000 per minute per IP address at each Cloudflare location; the limit is shared by clients using the same IP. If a call returns HTTP <code>429</code>, retry after the <code>Retry-After</code> interval.</p>
   <div class="table">
     <table>
       <thead><tr><th scope="col">Tool</th><th scope="col">Purpose</th></tr></thead>
