@@ -97,11 +97,15 @@ function mcpHeaderValue(value) {
   catch { return null; }
 }
 
+class PublicDataUnavailable extends Error {}
+
 async function publicAssetJson(request, env, path) {
-  const response = await env.ASSETS.fetch(new Request(new URL(path, request.url), { method: "GET" }));
+  let response;
+  try { response = await env.ASSETS.fetch(new Request(new URL(path, request.url), { method: "GET" })); }
+  catch { throw new PublicDataUnavailable(); }
   if (response.status === 404) return null;
-  if (!response.ok) throw new Error("Public data temporarily unavailable");
-  return response.json();
+  if (!response.ok) throw new PublicDataUnavailable();
+  try { return await response.json(); } catch { throw new PublicDataUnavailable(); }
 }
 
 function normalizedSearch(value) {
@@ -110,32 +114,32 @@ function normalizedSearch(value) {
 
 async function callMcpTool(request, env, name, args) {
   const tool = mcpTools.find(item => item.name === name);
-  if (!tool) return { error: "Unknown tool. Call tools/list for the available tools." };
-  if (!args || typeof args !== "object" || Array.isArray(args)) return { error: "Arguments must be an object." };
+  if (!tool) return { error: "Unknown tool. Call tools/list for the available tools.", errorKind: "invalid_arguments" };
+  if (!args || typeof args !== "object" || Array.isArray(args)) return { error: "Arguments must be an object.", errorKind: "invalid_arguments" };
   const schema = tool.inputSchema;
-  if (Object.keys(args).some(key => !Object.hasOwn(schema.properties, key))) return { error: "Unexpected argument." };
-  if ((schema.required ?? []).some(key => !Object.hasOwn(args, key))) return { error: "A required argument is missing." };
-  if ("country" in args && (typeof args.country !== "string" || !/^[a-z]{2}$/i.test(args.country))) return { error: "Country must be a two-letter code." };
-  if ("topic" in args && (typeof args.topic !== "string" || args.topic.length > 100 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(args.topic))) return { error: "Topic must be a valid English topic ID." };
-  if ("query" in args && (typeof args.query !== "string" || args.query.length > 160)) return { error: "Query must be a string of at most 160 characters." };
-  if ("limit" in args && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 50)) return { error: "Limit must be an integer between 1 and 50." };
+  if (Object.keys(args).some(key => !Object.hasOwn(schema.properties, key))) return { error: "Unexpected argument.", errorKind: "invalid_arguments" };
+  if ((schema.required ?? []).some(key => !Object.hasOwn(args, key))) return { error: "A required argument is missing.", errorKind: "invalid_arguments" };
+  if ("country" in args && (typeof args.country !== "string" || !/^[a-z]{2}$/i.test(args.country))) return { error: "Country must be a two-letter code.", errorKind: "invalid_arguments" };
+  if ("topic" in args && (typeof args.topic !== "string" || args.topic.length > 100 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(args.topic))) return { error: "Topic must be a valid English topic ID.", errorKind: "invalid_arguments" };
+  if ("query" in args && (typeof args.query !== "string" || args.query.length > 160)) return { error: "Query must be a string of at most 160 characters.", errorKind: "invalid_arguments" };
+  if ("limit" in args && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 50)) return { error: "Limit must be an integer between 1 and 50.", errorKind: "invalid_arguments" };
   const country = args.country?.toLowerCase();
   if (name === "list_topics") {
     const data = await publicAssetJson(request, env, "/v1/topics.json");
-    if (!data) throw new Error("Public topic catalogue unavailable");
+    if (!data) throw new PublicDataUnavailable();
     return { data };
   }
   if (name === "get_country_context") {
     const data = await publicAssetJson(request, env, `/v1/countries/${country}.json`);
-    return data ? { data } : { error: "No published context for this country. Use search_guides or list_topics." };
+    return data ? { data } : { error: "No published context for this country. Use search_guides or list_topics.", errorKind: "not_found" };
   }
   if (name === "get_guide_card" || name === "get_guide_detail") {
     const suffix = name === "get_guide_detail" ? "/detail.json" : ".json";
     const data = await publicAssetJson(request, env, `/v1/${country}/${args.topic}${suffix}`);
-    return data ? { data } : { error: "No published guide for this country and topic. Use search_guides or list_topics." };
+    return data ? { data } : { error: "No published guide for this country and topic. Use search_guides or list_topics.", errorKind: "not_found" };
   }
   const index = await publicAssetJson(request, env, "/v1/index.json");
-  if (!index || !Array.isArray(index.entries)) throw new Error("Public index unavailable");
+  if (!index || !Array.isArray(index.entries)) throw new PublicDataUnavailable();
   const words = normalizedSearch(args.query ?? "").match(/[a-z0-9]+/g) ?? [];
   const matches = index.entries.filter(entry => (!country || entry.country === country) && (!args.topic || entry.topic === args.topic))
     .map(entry => {
@@ -146,7 +150,9 @@ async function callMcpTool(request, env, name, args) {
   return { data: { count: matches.length, returned: Math.min(matches.length, args.limit ?? 10), entries: matches.slice(0, args.limit ?? 10).map(row => row.entry) } };
 }
 
-async function recordMcpCall(request, env, name, outcome) {
+const mcpErrorKinds = new Set(["invalid_arguments", "not_found", "rate_limited", "limiter_unavailable", "data_unavailable", "internal_error"]);
+
+async function recordMcpCall(request, env, name, outcome, errorKind = "") {
   const userAgent = request.headers.get("User-Agent") ?? "";
   const isSmokeTest = userAgent === "GeoRutter-Metrics-Smoke";
   if (new URL(request.url).hostname !== (env.GEORUTTER_PREVIEW_HOST ?? "georutter.org")
@@ -155,7 +161,8 @@ async function recordMcpCall(request, env, name, outcome) {
   const country = typeof request.cf?.country === "string" && /^[A-Z]{2}$/.test(request.cf.country) ? request.cf.country : "";
   let clientId = "";
   try { clientId = await dailyClientId(request, env.GEORUTTER_CLIENT_ID_SECRET); } catch { /* Optional. */ }
-  try { env.GEORUTTER_ANALYTICS.writeDataPoint({ indexes: [mcpPath], blobs: [mcpPath, client, "mcp", country, clientId, "", name, outcome] }); }
+  const safeKind = outcome === "error" && mcpErrorKinds.has(errorKind) ? errorKind : "";
+  try { env.GEORUTTER_ANALYTICS.writeDataPoint({ indexes: [mcpPath], blobs: [mcpPath, client, "mcp", country, clientId, "", name, outcome, safeKind] }); }
   catch { /* Measurement must not interrupt the tool. */ }
 }
 
@@ -199,20 +206,20 @@ async function serveMcp(request, env, ctx) {
     const key = await dailyClientId(request, env.GEORUTTER_CLIENT_ID_SECRET);
     const { success } = await env.GEORUTTER_MCP_RATE_LIMITER.limit({ key: key || "unknown" });
     if (!success) {
-      ctx.waitUntil(recordMcpCall(request, env, params.name, "error"));
+      ctx.waitUntil(recordMcpCall(request, env, params.name, "error", "rate_limited"));
       return mcpResponse({ jsonrpc: "2.0", id, error: { code: -32000, message: "Rate limit exceeded; retry shortly." } }, 429, { ...cors, "Retry-After": "60" });
     }
   } catch {
-    ctx.waitUntil(recordMcpCall(request, env, params.name, "error"));
+    ctx.waitUntil(recordMcpCall(request, env, params.name, "error", "limiter_unavailable"));
     return mcpResponse({ jsonrpc: "2.0", id, error: { code: -32000, message: "Service temporarily unavailable; retry shortly." } }, 503, { ...cors, "Retry-After": "60" });
   }
   const probe = request.headers.get("User-Agent") === "GeoRutter-Metrics-Smoke" ? { "X-GeoRutter-MCP-Rate-Limit": "active" } : {};
   try {
     const result = await callMcpTool(request, env, params.name, params.arguments ?? {});
-    ctx.waitUntil(recordMcpCall(request, env, params.name, result.error ? "error" : "ok"));
+    ctx.waitUntil(recordMcpCall(request, env, params.name, result.error ? "error" : "ok", result.errorKind));
     return complete({ content: [{ type: "text", text: result.error ?? JSON.stringify(result.data) }], ...(result.error ? { isError: true } : {}) }, probe);
-  } catch {
-    ctx.waitUntil(recordMcpCall(request, env, params.name, "error"));
+  } catch (error) {
+    ctx.waitUntil(recordMcpCall(request, env, params.name, "error", error instanceof PublicDataUnavailable ? "data_unavailable" : "internal_error"));
     return complete({ content: [{ type: "text", text: "Public data temporarily unavailable. Please retry." }], isError: true });
   }
 }
