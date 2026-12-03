@@ -2,8 +2,23 @@ const requestGuide = "https://github.com/ayedev90/georutter/issues/new?title=Req
 const trackedPath = /^\/v1\/(?:index\.json|topics\.json|countries\/[a-z0-9-]+\.json|[a-z0-9-]+\/[a-z0-9-]+(?:\/detail)?\.json)$/;
 const guidePath = /^\/[a-z0-9-]+\/[a-z0-9-]{4,}\/$/;
 const localizedPath = /^\/[a-z0-9-]+\/([a-z]{2,3})\/(?:([a-z0-9-]{4,})\/)?$/;
-const knownClient = /\b(ChatGPT-User|Claude-User|Claude-Agent|OAI-SearchBot|Claude-SearchBot|GPTBot|ClaudeBot|Googlebot|Bingbot|Applebot|Perplexity-User|PerplexityBot)\b/i;
+// These are self-declared User-Agent names, not verified bot identities.
+const knownClient = /\b(ChatGPT-User|Claude-User|Claude-Agent|Perplexity-User|MistralAI-User|DuckAssistBot|OAI-SearchBot|Claude-SearchBot|PerplexityBot|Googlebot|Bingbot|Applebot|DuckDuckBot|Baiduspider|YandexBot|GPTBot|ClaudeBot|Google-CloudVertexBot|Google-InspectionTool|GoogleOther|Bytespider|CCBot|Meta-ExternalAgent|Meta-ExternalFetcher|FacebookBot|Amazonbot|SemrushBot|AhrefsBot|PetalBot|BLEXBot|DotBot|MJ12bot)\b/i;
+const automation = /\b(?:headlesschrome|phantomjs|selenium|playwright|puppeteer|webdriver|python-requests|urllib|curl|wget|scrapy|httpx|aiohttp|okhttp|go-http-client|apache-httpclient|node-fetch|axios|postmanruntime)\b|\b[\w.-]*(?:bot|crawler|spider)(?=\/|[;\s)]|$)/i;
+const chromiumOrSafari = /\bAppleWebKit\/[\d.]+/i;
+const browserEngine = /\b(?:Chrome|CriOS|Edg|EdgiOS|OPR|Version|FxiOS)\/[\d.]+/i;
+const firefox = /\bGecko\/\d+.*\bFirefox\/[\d.]+/i;
 const encoder = new TextEncoder();
+
+function clientName(userAgent, verifiedBot) {
+  const declared = userAgent.match(knownClient)?.[1];
+  if (declared) return declared.toLowerCase();
+  if (verifiedBot || automation.test(userAgent)) return "automated-unknown";
+  if (/^Mozilla\/5\.0\s/i.test(userAgent)
+      && ((chromiumOrSafari.test(userAgent) && browserEngine.test(userAgent) && /\bSafari\/[\d.]+/i.test(userAgent))
+          || firefox.test(userAgent))) return "browser-probable";
+  return "unknown";
+}
 
 function pagesNoindex(response, hostname) {
   if (hostname !== "georutter.pages.dev") return response;
@@ -40,7 +55,7 @@ async function recordRead(request, status, env) {
   if (!env.GEORUTTER_ANALYTICS) return "binding-missing";
   const client = isSmokeTest
     ? "smoke-test"
-    : userAgent.match(knownClient)?.[1].toLowerCase() ?? "unknown";
+    : clientName(userAgent, request.cf?.botManagement?.verifiedBot === true);
   const detectedCountry = request.cf?.country;
   const country = typeof detectedCountry === "string" && /^[A-Z]{2}$/.test(detectedCountry)
     ? detectedCountry
@@ -76,6 +91,9 @@ export default {
       if (request.headers.get("User-Agent") === "GeoRutter-Metrics-Smoke") {
         const response = new Response(asset.body, asset);
         response.headers.set("X-GeoRutter-Analytics", await analytics);
+        // Probe classification without recording the supplied test User-Agent as a real visit.
+        const probe = request.headers.get("X-GeoRutter-Client-Probe");
+        if (probe) response.headers.set("X-GeoRutter-Client-Probe", clientName(probe, false));
         response.headers.set("Cache-Control", "no-store");
         return pagesNoindex(response, hostname);
       }
