@@ -185,17 +185,32 @@ async function serveMcp(request, env, ctx) {
   } else if (headerVersion && !legacyMcp.includes(headerVersion)) {
     return mcpError(id, -32022, "Unsupported protocol version", 400, { supported: [modernMcp, ...legacyMcp], requested: headerVersion });
   }
-  const complete = result => mcpResponse({ jsonrpc: "2.0", id, result: modern ? { resultType: "complete", ...result, _meta: { "io.modelcontextprotocol/serverInfo": serverInfo } } : result }, 200, cors);
+  const complete = (result, extra = {}) => mcpResponse({ jsonrpc: "2.0", id, result: modern ? { resultType: "complete", ...result, _meta: { "io.modelcontextprotocol/serverInfo": serverInfo } } : result }, 200, { ...cors, ...extra });
   if (modern && message.method === "server/discover") return complete({ supportedVersions: [modernMcp, ...legacyMcp], capabilities: { tools: { listChanged: false } }, instructions: mcpInstructions });
   if (!modern && message.method === "initialize") return complete({ protocolVersion: legacyMcp.includes(params.protocolVersion) ? params.protocolVersion : legacyMcp[0], capabilities: { tools: { listChanged: false } }, serverInfo, instructions: mcpInstructions });
   if (message.method === "ping") return complete({});
   if (message.method === "tools/list") return complete({ tools: mcpTools });
   if (message.method !== "tools/call") return mcpError(id, -32601, "Method not found", modern ? 404 : 200);
   if (typeof params.name !== "string" || !mcpTools.some(tool => tool.name === params.name)) return mcpError(id, -32602, "Unknown tool", 200);
+  // The key is daily and pseudonymous. Requests without an IP or secret share a
+  // conservative bucket rather than silently bypassing the limiter.
+  try {
+    if (!env.GEORUTTER_MCP_RATE_LIMITER) throw new Error("Rate limiter unavailable");
+    const key = await dailyClientId(request, env.GEORUTTER_CLIENT_ID_SECRET);
+    const { success } = await env.GEORUTTER_MCP_RATE_LIMITER.limit({ key: key || "unknown" });
+    if (!success) {
+      ctx.waitUntil(recordMcpCall(request, env, params.name, "error"));
+      return mcpResponse({ jsonrpc: "2.0", id, error: { code: -32000, message: "Rate limit exceeded; retry shortly." } }, 429, { ...cors, "Retry-After": "60" });
+    }
+  } catch {
+    ctx.waitUntil(recordMcpCall(request, env, params.name, "error"));
+    return mcpResponse({ jsonrpc: "2.0", id, error: { code: -32000, message: "Service temporarily unavailable; retry shortly." } }, 503, { ...cors, "Retry-After": "60" });
+  }
+  const probe = request.headers.get("User-Agent") === "GeoRutter-Metrics-Smoke" ? { "X-GeoRutter-MCP-Rate-Limit": "active" } : {};
   try {
     const result = await callMcpTool(request, env, params.name, params.arguments ?? {});
     ctx.waitUntil(recordMcpCall(request, env, params.name, result.error ? "error" : "ok"));
-    return complete({ content: [{ type: "text", text: result.error ?? JSON.stringify(result.data) }], ...(result.error ? { isError: true } : {}) });
+    return complete({ content: [{ type: "text", text: result.error ?? JSON.stringify(result.data) }], ...(result.error ? { isError: true } : {}) }, probe);
   } catch {
     ctx.waitUntil(recordMcpCall(request, env, params.name, "error"));
     return complete({ content: [{ type: "text", text: "Public data temporarily unavailable. Please retry." }], isError: true });

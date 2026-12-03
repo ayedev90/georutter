@@ -13,6 +13,13 @@
       "dataset": "georutter_api"
     }
   ],
+  "ratelimits": [
+    {
+      "name": "GEORUTTER_MCP_RATE_LIMITER",
+      "namespace_id": "920326701",
+      "simple": { "limit": 3000, "period": 60 }
+    }
+  ],
   "assets": {
     "directory": "./site",
     "binding": "ASSETS",
