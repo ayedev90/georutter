@@ -32,6 +32,29 @@ PY</code></pre>
     </table>
   </div>
 
+  <h2 id="mcp">MCP connector</h2>
+  <p>Agents can use the read-only MCP server at <code>https://georutter.org/v1/mcp</code> over Streamable HTTP. It is public and requires no API key. It reads the same published English JSON as the API; it does not provide a separate inventory of facilities.</p>
+  <p>In an MCP client that accepts remote server URLs, configure the endpoint as follows:</p>
+  <pre><code>{
+  "mcpServers": {
+    "georutter": { "url": "https://georutter.org/v1/mcp" }
+  }
+}</code></pre>
+  <p>The server supports the 2026-07-28 protocol and the Streamable HTTP versions 2025-11-25, 2025-06-18 and 2025-03-26. Server-to-server clients may connect without an <code>Origin</code> header; browser requests with an <code>Origin</code> are accepted only from the same origin.</p>
+  <div class="table">
+    <table>
+      <thead><tr><th scope="col">Tool</th><th scope="col">Purpose</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><code>search_guides</code></th><td>Find published guides by optional English keywords, country code and topic ID. Results are ranked by matched terms; the default limit is 10, maximum 50.</td></tr>
+        <tr><th scope="row"><code>get_guide_card</code></th><td>Read the concise card for a country and topic, including its answer, coverage and caveats.</td></tr>
+        <tr><th scope="row"><code>get_guide_detail</code></th><td>Read the full detail, with evidence, access steps and additional sources.</td></tr>
+        <tr><th scope="row"><code>get_country_context</code></th><td>Read shared public resources for a country.</td></tr>
+        <tr><th scope="row"><code>list_topics</code></th><td>List topic IDs, common attributes and the countries with published guides.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Use <code>search_guides</code> or <code>list_topics</code> first, then pass the country and topic to a card or detail tool. Tool calls use the same coverage limits and source dates described below.</p>
+
   <h2 id="countries">Compare the same topic across countries</h2>
   <p>Each topic uses the same canonical question and attribute IDs across countries. The battery storage guides check location, power, developer, permitting stage and date. The <a href="https://georutter.org/v1/gb/battery-storage-in-permitting.json">UK guide</a> starts with the REPD snapshot. The <a href="https://georutter.org/v1/us/battery-storage-in-permitting.json">US guide</a> uses EIA-860M as a national proxy and goes to state and local records for permitting stages and dates. The summary and caveats explain local scope. The detail gives the steps to check it.</p>
 
