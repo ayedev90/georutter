@@ -1,0 +1,44 @@
+name: Suggest a source
+description: A dataset, service or register that a guide should include.
+title: "[source] "
+labels: ["source-suggestion"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Suggested sources are tested in the next research pass for that country and topic. Any language is fine.
+  - type: input
+    id: country
+    attributes:
+      label: Country
+      placeholder: Spain
+    validations:
+      required: true
+  - type: input
+    id: topic
+    attributes:
+      label: Topic
+      description: A guide URL or a topic from the [topic catalogue](https://georutter.org/v1/topics.json), if it fits one.
+  - type: input
+    id: source
+    attributes:
+      label: Source URL
+    validations:
+      required: true
+  - type: textarea
+    id: contents
+    attributes:
+      label: What it contains
+      description: Coverage, main fields, format, and licence or access conditions if you know them.
+    validations:
+      required: true
+  - type: dropdown
+    id: affiliation
+    attributes:
+      label: Are you affiliated with this source?
+      description: Affiliation is welcome; it only needs to be disclosed.
+      options:
+        - "No"
+        - "Yes"
+    validations:
+      required: true

@@ -1,0 +1,52 @@
+name: Problem with a guide
+description: A broken link, outdated or wrong information, a missing source or a translation error in an existing guide.
+title: "[guide] "
+labels: ["guide-problem"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping keep the guides accurate. Reports are checked in the next review of the guide, and the issue is closed with a link to the change. Any language is fine.
+  - type: input
+    id: guide
+    attributes:
+      label: Guide URL
+      placeholder: https://georutter.org/es/battery-storage/
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is wrong?
+      options:
+        - Broken or moved link
+        - Outdated data or dates
+        - Wrong or misleading statement
+        - A better or missing source
+        - Translation error
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: What you found and where in the guide.
+    validations:
+      required: true
+  - type: input
+    id: evidence
+    attributes:
+      label: Evidence
+      description: A link to the page, file or notice that shows the problem, if you have one.
+  - type: dropdown
+    id: affiliation
+    attributes:
+      label: Are you affiliated with a data provider?
+      description: Affiliation is welcome; it only needs to be disclosed.
+      options:
+        - "No"
+        - Yes, with the publisher of a source in this guide
+        - Yes, with another data provider
+    validations:
+      required: true

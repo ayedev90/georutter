@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Methodology and terms of use
+    url: https://georutter.org/methodology/
+    about: How guides are researched, checked and cited.
+  - name: API and MCP connector
+    url: https://georutter.org/docs/api/
+    about: How to read GeoRutter from code or from an AI assistant.

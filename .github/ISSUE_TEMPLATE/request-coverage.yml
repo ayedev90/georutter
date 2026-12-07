@@ -1,0 +1,27 @@
+name: Request a country or topic
+description: A country or topic that has no guide yet.
+title: "[request] "
+labels: ["coverage-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Requests help decide what to research next. Topics outside the [topic catalogue](https://georutter.org/v1/topics.json) are considered too.
+  - type: input
+    id: country
+    attributes:
+      label: Country
+    validations:
+      required: true
+  - type: input
+    id: topic
+    attributes:
+      label: Topic
+      description: What data you are looking for.
+    validations:
+      required: true
+  - type: textarea
+    id: use
+    attributes:
+      label: What would you use it for?
+      description: Optional. It helps prioritise.
