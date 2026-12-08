@@ -7,5 +7,7 @@ API documentation: https://georutter.org/docs/api/
 MCP server (Streamable HTTP, read-only): https://georutter.org/v1/mcp
 Index: https://georutter.org/v1/index.json
 Topics: https://georutter.org/v1/topics.json
+Guides by topic (HTML): https://georutter.org/topics/
+Guides by country (HTML): /{country}/
 Cards: /v1/{territory}/{topic}.json
 Details: /v1/{territory}/{topic}/detail.json
