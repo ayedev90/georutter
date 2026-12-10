@@ -1,8 +1,23 @@
 const requestGuide = "https://github.com/ayedev90/georutter/issues/new?title=Request%20a%20source%20guide";
 const trackedPath = /^\/v1\/(?:index\.json|topics\.json|countries\/[a-z0-9-]+\.json|[a-z0-9-]+\/[a-z0-9-]+(?:\/detail)?\.json)$/;
-const guidePath = /^\/[a-z0-9-]+\/[a-z0-9-]{4,}\/$/;
-const localizedPath = /^\/[a-z0-9-]+\/([a-z]{2,3})\/(?:([a-z0-9-]{4,})\/)?$/;
-// These are self-declared User-Agent names, not verified bot identities.
+// HTML pages by kind. Country codes have two letters, so /topics/, /notes/ and /docs/ never match them.
+const pagePaths = [
+  ["record", /^\/[a-z]{2}\/[a-z0-9-]{4,}\/$/],
+  ["country", /^\/[a-z]{2}\/$/],
+  ["topic", /^\/topics\/(?:[a-z0-9-]+\/)?$/],
+  ["note", /^\/notes\/(?:[a-z0-9-]+\/)?$/],
+  ["docs", /^\/docs\/api\/$/],
+];
+const localizedPath = /^\/[a-z]{2}\/([a-z]{2,3})\/(?:([a-z0-9-]{4,})\/)?$/;
+// Well-formed addresses of guides and countries: a 404 on one of them is unmet demand.
+const demandPaths = [
+  /^\/v1\/countries\/([a-z]{2})\.json$/,
+  /^\/v1\/([a-z]{2})\/([a-z0-9-]{1,100})(?:\/detail)?\.json$/,
+  /^\/([a-z]{2})\/(?:[a-z]{2,3}\/)?([a-z0-9-]{4,100})\/$/,
+  /^\/([a-z]{2})\/$/,
+];
+const missingTopicPage = /^\/topics\/([a-z0-9-]{4,100})\/$/;
+// These are self-declared User-Agent names; verification() checks the address of some of them.
 const knownClient = /\b(ChatGPT-User|Claude-User|Claude-Agent|Perplexity-User|MistralAI-User|DuckAssistBot|OAI-SearchBot|Claude-SearchBot|PerplexityBot|Googlebot|Bingbot|Applebot|DuckDuckBot|Baiduspider|YandexBot|GPTBot|ClaudeBot|Google-CloudVertexBot|Google-InspectionTool|GoogleOther|Bytespider|CCBot|Meta-ExternalAgent|Meta-ExternalFetcher|FacebookBot|Amazonbot|SemrushBot|AhrefsBot|PetalBot|BLEXBot|DotBot|MJ12bot)\b/i;
 const automation = /\b(?:headlesschrome|phantomjs|selenium|playwright|puppeteer|webdriver|python-requests|urllib|curl|wget|scrapy|httpx|aiohttp|okhttp|go-http-client|apache-httpclient|node-fetch|axios|postmanruntime)\b|\b[\w.-]*(?:bot|crawler|spider)(?=\/|[;\s)]|$)/i;
 const chromiumOrSafari = /\bAppleWebKit\/[\d.]+/i;
@@ -18,6 +33,101 @@ function clientName(userAgent, verifiedBot) {
       && ((chromiumOrSafari.test(userAgent) && browserEngine.test(userAgent) && /\bSafari\/[\d.]+/i.test(userAgent))
           || firefox.test(userAgent))) return "browser-probable";
   return "unknown";
+}
+
+function pageKind(pathname) {
+  if (trackedPath.test(pathname)) return { format: "json", language: "en", kind: "record" };
+  const localized = pathname.match(localizedPath);
+  if (localized) return { format: "html", language: localized[1], kind: localized[2] ? "record" : "index" };
+  const page = pagePaths.find(([, pattern]) => pattern.test(pathname));
+  return page ? { format: "html", language: "en", kind: page[0] } : null;
+}
+
+// "country/topic", "country" or "*/topic".
+function demandKey(pathname) {
+  const topic = pathname.match(missingTopicPage);
+  if (topic) return `*/${topic[1]}`;
+  for (const pattern of demandPaths) {
+    const match = pathname.match(pattern);
+    if (match) return match.slice(1).join("/");
+  }
+  return "";
+}
+
+// Operators publish the addresses their agents use. The visitor's IP is compared in memory
+// and never stored: a row keeps only "verified", "unverified" or "" (nothing to compare with).
+const anthropicRanges = "https://claude.com/crawling/bots.json";
+const googleRanges = "https://developers.google.com/static/crawling/ipranges/common-crawlers.json";
+const rangeLists = {
+  "chatgpt-user": "https://openai.com/chatgpt-user.json",
+  "oai-searchbot": "https://openai.com/searchbot.json",
+  gptbot: "https://openai.com/gptbot.json",
+  "claude-user": anthropicRanges,
+  "claude-searchbot": anthropicRanges,
+  claudebot: anthropicRanges,
+  "perplexity-user": "https://www.perplexity.com/perplexity-user.json",
+  perplexitybot: "https://www.perplexity.com/perplexitybot.json",
+  googlebot: googleRanges,
+  googleother: googleRanges,
+  "google-inspectiontool": googleRanges,
+  "google-cloudvertexbot": googleRanges,
+  bingbot: "https://www.bing.com/toolbox/bingbot.json",
+  "mistralai-user": "https://mistral.ai/mistralai-user-ips.json",
+  duckassistbot: "https://duckduckgo.com/duckassistbot.json",
+};
+const rangeCache = new Map();
+
+function ipNumber(address) {
+  if (address.includes(":")) {
+    const mapped = address.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+    if (mapped) return ipNumber(mapped[1]);
+    const halves = address.toLowerCase().split("::");
+    if (halves.length > 2) return null;
+    const [head, tail] = [halves[0], halves[1] ?? ""].map(half => half ? half.split(":") : []);
+    const fill = 8 - head.length - tail.length;
+    if (halves.length === 2 ? fill < 1 : fill !== 0) return null;
+    const groups = [...head, ...Array(fill).fill("0"), ...tail];
+    if (!groups.every(group => /^[0-9a-f]{1,4}$/.test(group))) return null;
+    return { bits: 128, value: groups.reduce((value, group) => (value << 16n) | BigInt(`0x${group}`), 0n) };
+  }
+  const octets = address.split(".");
+  if (octets.length !== 4 || !octets.every(octet => /^\d{1,3}$/.test(octet) && Number(octet) < 256)) return null;
+  return { bits: 32, value: octets.reduce((value, octet) => (value << 8n) | BigInt(octet), 0n) };
+}
+
+function parseNetworks(data) {
+  return (Array.isArray(data?.prefixes) ? data.prefixes : []).flatMap(item => {
+    const [address, length] = String(item?.ipv4Prefix ?? item?.ipv6Prefix ?? "").split("/");
+    const ip = ipNumber(address);
+    const size = length === undefined ? ip?.bits : Number(length);
+    if (!ip || !Number.isInteger(size) || size < 8 || size > ip.bits) return [];
+    const shift = BigInt(ip.bits - size);
+    return [{ bits: ip.bits, shift, prefix: ip.value >> shift }];
+  });
+}
+
+// Only resolved lists are cached: a pending request cannot be shared between Workers requests.
+async function publishedNetworks(url) {
+  const cached = rangeCache.get(url);
+  if (cached && cached.expires > Date.now()) return cached.networks;
+  let loaded = [];
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(5000), cf: { cacheTtlByStatus: { "200-299": 86400, "300-599": 0 } } });
+    if (response.ok) loaded = parseNetworks(await response.json());
+  } catch { /* Keep the last good copy. */ }
+  const networks = loaded.length ? loaded : cached?.networks ?? null;
+  rangeCache.set(url, { networks, expires: Date.now() + (loaded.length ? 86_400_000 : 300_000) });
+  return networks;
+}
+
+async function verification(request, client) {
+  const url = rangeLists[client];
+  const ip = ipNumber(request.headers.get("CF-Connecting-IP") ?? "");
+  if (!url || !ip) return "";
+  const networks = await publishedNetworks(url);
+  if (!networks) return "";
+  return networks.some(network => network.bits === ip.bits && (ip.value >> network.shift) === network.prefix)
+    ? "verified" : "unverified";
 }
 
 function pagesNoindex(response, hostname) {
@@ -297,7 +407,11 @@ async function callMcpTool(request, env, name, input) {
   const args = toolArguments(tool, input);
   if (!args) return invalid(`Arguments must be a JSON object, for example ${example}.`);
   const missing = (tool.inputSchema.required ?? []).filter(key => !Object.hasOwn(args, key));
-  if (missing.length) return invalid(`Missing required argument: ${missing.join(", ")}. Example: ${name === "get_country_context" ? '{"country":"es"}' : example}.`);
+  if (missing.length) {
+    const result = invalid(`Missing required argument: ${missing.join(", ")}. Example: ${name === "get_country_context" ? '{"country":"es"}' : example}.`);
+    // A call with nothing at all is usually a directory checking that the tool answers.
+    return Object.keys(args).length ? result : { ...result, errorKind: "no_arguments" };
+  }
   for (const key of ["country", "topic", "query"]) {
     if (key in args && typeof args[key] !== "string") return invalid(`The ${key} argument must be a string. Example: ${example}.`);
   }
@@ -353,11 +467,11 @@ async function callMcpTool(request, env, name, input) {
   }
   const elsewhere = entries.filter(entry => entry.topic === topic).map(entry => entry.country).sort();
   const here = entries.filter(entry => entry.country === country).map(entry => entry.topic).sort();
-  return { error: `No published guide for ${topic} in ${country}. Countries with a ${topic} guide: ${elsewhere.join(", ")}. Guides for ${country}: ${here.join(", ")}.`,
+  return { error: `No published guide for ${topic} in ${country}. Countries with this guide: ${elsewhere.join(", ")}. Guides for ${country}: ${here.join(", ")}.`,
     errorKind: "not_found", demand };
 }
 
-const mcpErrorKinds = new Set(["invalid_arguments", "not_found", "unknown_country", "unknown_topic", "rate_limited", "limiter_unavailable", "data_unavailable", "internal_error"]);
+const mcpErrorKinds = new Set(["no_arguments", "invalid_arguments", "not_found", "unknown_country", "unknown_topic", "rate_limited", "limiter_unavailable", "data_unavailable", "internal_error"]);
 
 async function recordMcpCall(request, env, name, outcome, errorKind = "", demand = "") {
   const userAgent = request.headers.get("User-Agent") ?? "";
@@ -369,7 +483,8 @@ async function recordMcpCall(request, env, name, outcome, errorKind = "", demand
   let clientId = "";
   try { clientId = await dailyClientId(request, env.GEORUTTER_CLIENT_ID_SECRET); } catch { /* Optional. */ }
   const safeKind = outcome === "error" && mcpErrorKinds.has(errorKind) ? errorKind : "";
-  try { env.GEORUTTER_ANALYTICS.writeDataPoint({ indexes: [mcpPath], blobs: [mcpPath, client, "mcp", country, clientId, "", name, outcome, safeKind, demand] }); }
+  const verified = await verification(request, client);
+  try { env.GEORUTTER_ANALYTICS.writeDataPoint({ indexes: [mcpPath], blobs: [mcpPath, client, "mcp", country, clientId, "", name, outcome, safeKind, demand, verified] }); }
   catch { /* Measurement must not interrupt the tool. */ }
 }
 
@@ -432,7 +547,7 @@ async function serveMcp(request, env, ctx) {
 }
 
 async function recordRead(request, status, env) {
-  if (request.method !== "GET" || status !== 200) return "skipped";
+  if (request.method !== "GET" || (status !== 200 && status !== 404)) return "skipped";
 
   const url = new URL(request.url);
   const userAgent = request.headers.get("User-Agent") ?? "";
@@ -441,9 +556,9 @@ async function recordRead(request, status, env) {
       || userAgent.startsWith("GeoRutter-Deploy-Check")
       || (env.GEORUTTER_PREVIEW_HOST && !isSmokeTest)) return "skipped";
 
-  const localized = url.pathname.match(localizedPath);
-  const format = trackedPath.test(url.pathname) ? "json" : (localized || guidePath.test(url.pathname)) ? "html" : null;
-  if (!format) return "skipped";
+  const page = status === 200 ? pageKind(url.pathname) : null;
+  const demand = status === 404 ? demandKey(url.pathname) : "";
+  if (!page && !demand) return "skipped";
 
   if (!env.GEORUTTER_ANALYTICS) return "binding-missing";
   const client = isSmokeTest
@@ -459,11 +574,13 @@ async function recordRead(request, status, env) {
   } catch {
     // Keep counting requests even if the pseudonym cannot be generated.
   }
+  const verified = await verification(request, client);
   try {
+    // Blobs 8 and 9 belong to MCP calls; demand and verification share their position with them.
     env.GEORUTTER_ANALYTICS.writeDataPoint({
       indexes: [url.pathname],
-      blobs: [url.pathname, client, format, country, clientId,
-        localized?.[1] ?? "en", localized && !localized[2] ? "index" : "record"],
+      blobs: [url.pathname, client, page?.format ?? "missing", country, clientId,
+        page?.language ?? url.pathname.match(localizedPath)?.[1] ?? "en", page?.kind ?? "", "", "", demand, verified],
     });
     return clientId ? "submitted-with-client-id" : "submitted";
   } catch {
@@ -480,36 +597,42 @@ export default {
     if (asset.status === 307 && env.GEORUTTER_PERMANENT_ASSET_REDIRECTS === "true") {
       return pagesNoindex(new Response(asset.body, { status: 308, headers: asset.headers }), hostname);
     }
-    if (asset.status !== 404 || !path.startsWith("/v1/")) {
-      const analytics = recordRead(request, asset.status, env);
-      if (request.headers.get("User-Agent") === "GeoRutter-Metrics-Smoke") {
-        const response = new Response(asset.body, asset);
-        response.headers.set("X-GeoRutter-Analytics", await analytics);
-        // Probe classification without recording the supplied test User-Agent as a real visit.
-        const probe = request.headers.get("X-GeoRutter-Client-Probe");
-        if (probe) response.headers.set("X-GeoRutter-Client-Probe", clientName(probe, false));
-        response.headers.set("Cache-Control", "no-store");
-        return pagesNoindex(response, hostname);
+    let response = asset;
+    if (asset.status === 404 && path.startsWith("/v1/")) {
+      const body = JSON.stringify({
+        status: "not_researched",
+        path,
+        parent_hint: "Territory codes are hierarchical. Remove the last segment to find a parent territory.",
+        index: "/v1/index.json",
+        topics: "/v1/topics.json",
+        request_guide: requestGuide,
+      });
+      const headers = new Headers({
+        "Content-Type": "application/json; charset=utf-8",
+        "Access-Control-Allow-Origin": "*",
+      });
+      if (hostname === env.GEORUTTER_PREVIEW_HOST) {
+        headers.set("X-Robots-Tag", "noindex, nofollow");
       }
-      ctx.waitUntil(analytics);
-      return pagesNoindex(asset, hostname);
+      response = new Response(request.method === "HEAD" ? null : body, { status: 404, headers });
     }
 
-    const body = JSON.stringify({
-      status: "not_researched",
-      path,
-      parent_hint: "Territory codes are hierarchical. Remove the last segment to find a parent territory.",
-      index: "/v1/index.json",
-      topics: "/v1/topics.json",
-      request_guide: requestGuide,
-    });
-    const headers = new Headers({
-      "Content-Type": "application/json; charset=utf-8",
-      "Access-Control-Allow-Origin": "*",
-    });
-    if (hostname === env.GEORUTTER_PREVIEW_HOST) {
-      headers.set("X-Robots-Tag", "noindex, nofollow");
+    const analytics = recordRead(request, asset.status, env);
+    if (request.headers.get("User-Agent") === "GeoRutter-Metrics-Smoke") {
+      response = new Response(response.body, response);
+      response.headers.set("X-GeoRutter-Analytics", await analytics);
+      // Probe classification without recording the supplied test User-Agent as a real visit.
+      const probe = request.headers.get("X-GeoRutter-Client-Probe");
+      if (probe) {
+        const client = clientName(probe, false);
+        response.headers.set("X-GeoRutter-Client-Probe", client);
+        // "unverified" shows that the operator's list loads; the probe comes from elsewhere.
+        response.headers.set("X-GeoRutter-Verification-Probe", await verification(request, client) || "unchecked");
+      }
+      response.headers.set("Cache-Control", "no-store");
+    } else {
+      ctx.waitUntil(analytics);
     }
-    return pagesNoindex(new Response(request.method === "HEAD" ? null : body, { status: 404, headers }), hostname);
+    return pagesNoindex(response, hostname);
   },
 };
