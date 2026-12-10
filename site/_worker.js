@@ -41,21 +41,21 @@ async function dailyClientId(request, secret) {
 const mcpPath = "/v1/mcp";
 const modernMcp = "2026-07-28";
 const legacyMcp = ["2025-11-25", "2025-06-18", "2025-03-26"];
-const serverInfo = { name: "georutter", title: "GeoRutter", version: "1.0.0", websiteUrl: "https://georutter.org/" };
+const serverInfo = { name: "georutter", title: "GeoRutter", version: "1.1.0", websiteUrl: "https://georutter.org/" };
 const mcpInstructions = "GeoRutter is a directory of external data sources, not an inventory of facilities. Check coverage, dates, caveats and original sources before using a guide.";
-const territoryProperty = { type: "string", pattern: "^[A-Za-z]{2}$", description: "Two-letter country code, for example us or gb." };
-const topicProperty = { type: "string", pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$", maxLength: 100, description: "Stable English topic ID from list_topics or search_guides." };
+const territoryProperty = { type: "string", description: "Country: two-letter code, ISO3 code or name, for example es, DEU, uk or Spain." };
+const topicProperty = { type: "string", description: "Topic ID from list_topics or search_guides, for example grid-hosting-capacity or electrical-substations." };
 const mcpTools = [
-  { name: "search_guides", description: "Find published source guides by keyword, country and/or topic. Results contain card, detail and citation URLs; they are not facility records.",
-    inputSchema: { type: "object", properties: { query: { type: "string", maxLength: 160, description: "Optional English search terms." }, country: territoryProperty, topic: topicProperty, limit: { type: "integer", minimum: 1, maximum: 50, default: 10 } }, additionalProperties: false } },
+  { name: "search_guides", description: "Find published source guides by keyword, country and/or topic. Keywords may be in English, Spanish, German or French. Results contain card, detail and citation URLs; they are not facility records.",
+    inputSchema: { type: "object", properties: { query: { type: "string", description: "Optional search words, for example 'grid connection capacity Spain'." }, country: territoryProperty, topic: topicProperty, limit: { type: "integer", minimum: 1, maximum: 50, default: 10 } } } },
   { name: "get_guide_card", description: "Read the concise published guide for a country and topic, including coverage, caveats and primary sources.",
-    inputSchema: { type: "object", properties: { country: territoryProperty, topic: topicProperty }, required: ["country", "topic"], additionalProperties: false } },
+    inputSchema: { type: "object", properties: { country: territoryProperty, topic: topicProperty }, required: ["country", "topic"] } },
   { name: "get_guide_detail", description: "Read the detailed published guide, including source members, methods, evidence and research history.",
-    inputSchema: { type: "object", properties: { country: territoryProperty, topic: topicProperty }, required: ["country", "topic"], additionalProperties: false } },
+    inputSchema: { type: "object", properties: { country: territoryProperty, topic: topicProperty }, required: ["country", "topic"] } },
   { name: "get_country_context", description: "Read shared public source context for a country, such as its data portal, gazette and cadastre.",
-    inputSchema: { type: "object", properties: { country: territoryProperty }, required: ["country"], additionalProperties: false } },
+    inputSchema: { type: "object", properties: { country: territoryProperty }, required: ["country"] } },
   { name: "list_topics", description: "List the canonical topics, questions and attribute definitions and the countries with published guides.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+    inputSchema: { type: "object", properties: {} } },
 ].map(tool => ({ ...tool, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } }));
 
 function mcpResponse(body, status = 200, extra = {}) {
@@ -108,51 +108,258 @@ async function publicAssetJson(request, env, path) {
   try { return await response.json(); } catch { throw new PublicDataUnavailable(); }
 }
 
-function normalizedSearch(value) {
+function fold(value) {
   return value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
 
-async function callMcpTool(request, env, name, args) {
+const slug = value => fold(value).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+// Other names for the countries with guides. Index entries add their own English names.
+const countryAliases = {
+  au: ["aus", "australia"], br: ["bra", "brazil", "brasil"], cl: ["chl", "chile"],
+  de: ["deu", "ger", "germany", "deutschland", "alemania", "allemagne"],
+  es: ["esp", "spain", "espana", "espagne", "spanien"],
+  fr: ["fra", "france", "francia", "frankreich"],
+  gb: ["gbr", "uk", "united-kingdom", "great-britain", "britain", "england", "reino-unido"],
+  in: ["ind", "india"], it: ["ita", "italy", "italia", "italie", "italien"],
+  us: ["usa", "united-states", "united-states-of-america", "america", "estados-unidos", "etats-unis"],
+};
+// Countries without guides, so that a request for one is counted as unmet demand.
+const otherCountries = { austria: "at", belgium: "be", canada: "ca", china: "cn", colombia: "co", denmark: "dk",
+  finland: "fi", greece: "gr", ireland: "ie", japan: "jp", mexico: "mx", netherlands: "nl", "new-zealand": "nz",
+  norway: "no", peru: "pe", poland: "pl", portugal: "pt", romania: "ro", "south-africa": "za", "south-korea": "kr",
+  sweden: "se", switzerland: "ch", argentina: "ar", "saudi-arabia": "sa", turkey: "tr" };
+const topicAliases = {
+  substations: "electrical-substations", substation: "electrical-substations", "electric-substations": "electrical-substations",
+  bess: "battery-storage", batteries: "battery-storage", "battery-energy-storage": "battery-storage",
+  "grid-capacity": "grid-hosting-capacity", "hosting-capacity": "grid-hosting-capacity", "grid-connection-capacity": "grid-hosting-capacity",
+  "connection-queue": "grid-connection-queue", "interconnection-queue": "grid-connection-queue", "grid-queue": "grid-connection-queue",
+  "grid-plans": "grid-expansion-plans", "expansion-plans": "grid-expansion-plans", "transmission-plans": "grid-expansion-plans",
+  curtailment: "curtailment-and-redispatch", redispatch: "curtailment-and-redispatch",
+  auctions: "energy-auctions", "renewable-auctions": "energy-auctions", cfd: "energy-auctions",
+  tariffs: "network-tariffs", "grid-tariffs": "network-tariffs",
+  "ev-charging": "ev-charging-stations", "charging-stations": "ev-charging-stations", "charging-points": "ev-charging-stations",
+  wind: "wind-farms", solar: "solar-pv-plants", "solar-farms": "solar-pv-plants", "solar-plants": "solar-pv-plants",
+  cadastre: "cadastral-parcels", cadastral: "cadastral-parcels", parcels: "cadastral-parcels",
+  flood: "flood-zones", floods: "flood-zones", mines: "mines-and-quarries",
+  refineries: "oil-pipelines-and-refineries", "oil-pipelines": "oil-pipelines-and-refineries",
+  landfills: "waste-facilities", wastewater: "wastewater-treatment-plants", desalination: "desalination-plants",
+  rail: "railways", "transmission-lines": "power-lines", powerlines: "power-lines",
+  fiber: "fiber-optic-networks", fibre: "fiber-optic-networks", "fibre-optic-networks": "fiber-optic-networks",
+};
+// Phrases that name a topic, in the languages of the guides and their local editions.
+const topicPhrases = [
+  [/(grid|connection|hosting|access|available) capacity|capacidad (de acceso|de la red)|netzanschlusskapazitat|capacite d.accueil/, ["grid-hosting-capacity"]],
+  [/(connection|interconnection|grid) queue|connection requests|cola de (acceso|conexion)|netzanschlussbegehren|file d.attente/, ["grid-connection-queue"]],
+  [/solar (farm|park|plant|pv|project)|photovoltaic|fotovoltaic|(parques?|plantas?) solar|solarpark|centrales? solaires?/, ["solar-pv-plants", "solar-pv-plants-in-permitting"]],
+  [/wind (farm|park|turbine|project)|parques? eolic|windpark|parcs? eolien/, ["wind-farms", "wind-farms-in-permitting"]],
+  [/substation|subestacion|umspannwerk|postes? electriques?/, ["electrical-substations"]],
+  [/batter|\bbess\b|bateria/, ["battery-storage", "battery-storage-in-permitting"]],
+  [/data.?cent(er|re)|centros? de datos|rechenzentr|centres? de donnees/, ["data-centers", "data-centers-in-permitting"]],
+  [/auction|subasta|ausschreibung|appels? d.offres|\bcfd\b|contracts? for difference/, ["energy-auctions"]],
+  [/(grid|network|transmission) (expansion|development|investment) plan|plan(es)? de (expansion|desarrollo)|netzentwicklung|netzausbau/, ["grid-expansion-plans"]],
+  [/curtail|redispatch/, ["curtailment-and-redispatch"]],
+  [/tariff|peajes|netzentgelt/, ["network-tariffs"]],
+  [/charg(ing|er)|puntos? de recarga|ladestation|bornes? de recharge/, ["ev-charging-stations"]],
+  [/cadast|catast|\bparcel|flurstuck|liegenschaft/, ["cadastral-parcels"]],
+  [/flood|inundab|hochwasser|inondation/, ["flood-zones"]],
+  [/(power|transmission|distribution) lines?|lineas electricas|stromleitung|lignes electriques/, ["power-lines"]],
+  [/gas pipeline|gasoducto|gazoduc|gasleitung/, ["gas-pipelines"]],
+];
+const permittingWords = /permitting|pipeline of projects|planned|proposed|in the queue|tramitacion|tramite|genehmigung|autorisation/;
+const stopWords = new Set(("a an and are at by can data do find for from get how i in is list me of on or the to what where which with " +
+  "de del el en la las los por un una y donde der die das und les des le du et map mapa karte carte").split(" "));
+
+const stem = word => {
+  const value = word === "centres" || word === "centre" ? "center" : word;
+  return value.length > 3 && value.endsWith("s") && !value.endsWith("ss") ? value.slice(0, -1) : value;
+};
+const words = value => (fold(value).match(/[a-z0-9]+/g) ?? []).map(stem);
+
+function countryNames(entries) {
+  const names = new Map();
+  for (const entry of entries) {
+    names.set(entry.country, entry.country);
+    names.set(slug(entry.country_name), entry.country);
+  }
+  for (const [code, aliases] of Object.entries(countryAliases)) {
+    if (names.has(code)) for (const alias of aliases) names.set(alias, code);
+  }
+  return names;
+}
+
+function publishedCountries(entries) {
+  return [...new Map(entries.map(entry => [entry.country, entry.country_name]))]
+    .sort().map(([code, name]) => `${code} (${name})`).join(", ");
+}
+
+function resolveTopic(value, topics) {
+  const key = slug(value).replace(/data-?cent(er|re)s?/, "data-centers");
+  for (const candidate of [key, topicAliases[key], key + "s", key.replace(/s$/, "")]) {
+    if (candidate && topics.has(candidate)) return candidate;
+  }
+  return null;
+}
+
+function editDistance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let diagonal = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const above = row[j];
+      row[j] = Math.min(above + 1, row[j - 1] + 1, diagonal + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diagonal = above;
+    }
+  }
+  return row[b.length];
+}
+
+function closestTopics(value, topics) {
+  const key = slug(value).slice(0, 100);
+  const parts = new Set(words(key));
+  return [...topics].map(topic => ({ topic, shared: words(topic).filter(word => parts.has(word)).length, distance: editDistance(key, topic) }))
+    .sort((a, b) => b.shared - a.shared || a.distance - b.distance || a.topic.localeCompare(b.topic))
+    .slice(0, 3).map(row => row.topic);
+}
+
+const quoted = value => JSON.stringify(String(value).slice(0, 60));
+
+function searchEntries(entries, terms, query, country, topic) {
+  const text = fold(query);
+  const names = countryNames(entries);
+  // Country names written in the query rank that country first. Two-letter codes are
+  // skipped because several are ordinary words, except "UK" and an upper-case "US".
+  const mentioned = new Set();
+  const nameWords = new Set();
+  for (const [name, code] of names) {
+    if (name.length < 3 && name !== "uk") continue;
+    if (new RegExp(`(^|[^a-z0-9])${name.replaceAll("-", "[^a-z0-9]+")}($|[^a-z0-9])`).test(text)) {
+      mentioned.add(code);
+      for (const word of words(name)) nameWords.add(word);
+    }
+  }
+  if (/(^|[^A-Za-z])US($|[^A-Za-z])/.test(query)) { mentioned.add("us"); nameWords.add("us"); }
+  const all = words(query).filter(word => !nameWords.has(word));
+  const useful = all.filter(word => !stopWords.has(word));
+  const wanted = useful.length ? useful : all;
+  const phrased = new Set(topicPhrases.filter(([pattern]) => pattern.test(text)).flatMap(([, topics]) => topics));
+  const permitting = permittingWords.test(text);
+  return entries.filter(entry => (!country || entry.country === country) && (!topic || entry.topic === topic)).map(entry => {
+    const fields = [[words(entry.topic), 5], [words((terms.get(`${entry.country}/${entry.topic}`) ?? []).join(" ")), 3],
+      [words(entry.question), 2], [words(entry.summary), 1]].map(([list, weight]) => [new Set(list), weight]);
+    let score = 0, matched = 0;
+    for (const word of new Set(wanted)) {
+      const weight = Math.max(0, ...fields.filter(([set]) => set.has(word)).map(([, value]) => value));
+      if (weight) { score += weight; matched += 1; }
+    }
+    if (phrased.has(entry.topic)) score += 20;
+    if (permitting && score && entry.topic.endsWith("-in-permitting")) score += 8;
+    const onlyCountry = !wanted.length && mentioned.has(entry.country);
+    const keep = !query.trim() || score > 0 || onlyCountry;
+    if (keep && mentioned.has(entry.country)) score += 100;
+    return { entry, score, matched, keep };
+  }).filter(row => row.keep).sort((a, b) => b.score - a.score || b.matched - a.matched
+    || a.entry.topic.length - b.entry.topic.length || a.entry.country.localeCompare(b.entry.country)
+    || a.entry.topic.localeCompare(b.entry.topic));
+}
+
+const keyAliases = { country: ["country_code", "territory"], topic: ["topic_id", "topic_name"], query: ["q", "search", "keywords"] };
+
+function toolArguments(tool, input) {
+  let args = input;
+  if (typeof args === "string") {
+    try { args = JSON.parse(args); } catch { return null; }
+  }
+  if (!args || typeof args !== "object" || Array.isArray(args)) return null;
+  // Unknown keys are ignored; empty optional values count as absent.
+  const clean = {};
+  for (const key of Object.keys(tool.inputSchema.properties)) {
+    const value = [key, ...(keyAliases[key] ?? [])].map(name => Object.hasOwn(args, name) ? args[name] : undefined)
+      .find(item => item !== undefined && item !== null && item !== "");
+    if (value !== undefined) clean[key] = value;
+  }
+  return clean;
+}
+
+async function publicIndex(request, env) {
+  const index = await publicAssetJson(request, env, "/v1/index.json");
+  if (!index || !Array.isArray(index.entries)) throw new PublicDataUnavailable();
+  return index.entries;
+}
+
+const invalid = error => ({ error, errorKind: "invalid_arguments" });
+const example = '{"country":"es","topic":"grid-hosting-capacity"}';
+
+async function callMcpTool(request, env, name, input) {
   const tool = mcpTools.find(item => item.name === name);
-  if (!tool) return { error: "Unknown tool. Call tools/list for the available tools.", errorKind: "invalid_arguments" };
-  if (!args || typeof args !== "object" || Array.isArray(args)) return { error: "Arguments must be an object.", errorKind: "invalid_arguments" };
-  const schema = tool.inputSchema;
-  if (Object.keys(args).some(key => !Object.hasOwn(schema.properties, key))) return { error: "Unexpected argument.", errorKind: "invalid_arguments" };
-  if ((schema.required ?? []).some(key => !Object.hasOwn(args, key))) return { error: "A required argument is missing.", errorKind: "invalid_arguments" };
-  if ("country" in args && (typeof args.country !== "string" || !/^[a-z]{2}$/i.test(args.country))) return { error: "Country must be a two-letter code.", errorKind: "invalid_arguments" };
-  if ("topic" in args && (typeof args.topic !== "string" || args.topic.length > 100 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(args.topic))) return { error: "Topic must be a valid English topic ID.", errorKind: "invalid_arguments" };
-  if ("query" in args && (typeof args.query !== "string" || args.query.length > 160)) return { error: "Query must be a string of at most 160 characters.", errorKind: "invalid_arguments" };
-  if ("limit" in args && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 50)) return { error: "Limit must be an integer between 1 and 50.", errorKind: "invalid_arguments" };
-  const country = args.country?.toLowerCase();
+  if (!tool) return invalid("Unknown tool. Call tools/list for the available tools.");
+  const args = toolArguments(tool, input);
+  if (!args) return invalid(`Arguments must be a JSON object, for example ${example}.`);
+  const missing = (tool.inputSchema.required ?? []).filter(key => !Object.hasOwn(args, key));
+  if (missing.length) return invalid(`Missing required argument: ${missing.join(", ")}. Example: ${name === "get_country_context" ? '{"country":"es"}' : example}.`);
+  for (const key of ["country", "topic", "query"]) {
+    if (key in args && typeof args[key] !== "string") return invalid(`The ${key} argument must be a string. Example: ${example}.`);
+  }
   if (name === "list_topics") {
     const data = await publicAssetJson(request, env, "/v1/topics.json");
     if (!data) throw new PublicDataUnavailable();
     return { data };
   }
+  const suffix = name === "get_guide_detail" ? "/detail.json" : ".json";
+  const reading = name === "get_guide_card" || name === "get_guide_detail";
+  // Fast path: a two-letter code and a well-formed topic ID need only one read.
+  if ((reading || name === "get_country_context") && /^[a-z]{2}$/i.test(args.country)) {
+    const code = args.country.toLowerCase();
+    const topicId = reading ? slug(args.topic) : "";
+    if (!reading || /^[a-z0-9-]{1,100}$/.test(topicId)) {
+      const data = await publicAssetJson(request, env, reading ? `/v1/${code}/${topicId}${suffix}` : `/v1/countries/${code}.json`);
+      if (data) return { data };
+    }
+  }
+  const entries = await publicIndex(request, env);
+  const topics = new Set(entries.map(entry => entry.topic));
+  let country = "", wantedCountry = "";
+  if ("country" in args) {
+    const key = slug(args.country);
+    country = countryNames(entries).get(key) ?? "";
+    wantedCountry = country || otherCountries[key] || (/^[a-z]{2}$/.test(key) ? key : "");
+  }
+  const topic = "topic" in args ? resolveTopic(args.topic, topics) : "";
+  const demand = wantedCountry && topic ? `${wantedCountry}/${topic}` : "";
+  if ("country" in args && !country) {
+    return { error: `No guides for country ${quoted(args.country)}. Published countries: ${publishedCountries(entries)}. Use a two-letter code, an ISO3 code or the English name.`,
+      errorKind: "unknown_country", demand };
+  }
+  if ("topic" in args && !topic) {
+    return { error: `Unknown topic ${quoted(args.topic)}. Closest topic IDs: ${closestTopics(args.topic, topics).join(", ")}. Call list_topics for all topics or search_guides with keywords.`,
+      errorKind: "unknown_topic" };
+  }
+  if (name === "search_guides") {
+    const search = await publicAssetJson(request, env, "/v1/search.json");
+    const terms = new Map((search?.guides ?? []).map(item => [`${item.country}/${item.topic}`, item.terms]));
+    const matches = searchEntries(entries, terms, (args.query ?? "").slice(0, 300), country, topic);
+    const requested = Number.parseInt(args.limit, 10);
+    const limit = Number.isNaN(requested) ? 10 : Math.min(50, Math.max(1, requested));
+    return { data: { count: matches.length, returned: Math.min(matches.length, limit), entries: matches.slice(0, limit).map(row => row.entry) } };
+  }
   if (name === "get_country_context") {
     const data = await publicAssetJson(request, env, `/v1/countries/${country}.json`);
-    return data ? { data } : { error: "No published context for this country. Use search_guides or list_topics.", errorKind: "not_found" };
+    return data ? { data } : { error: `No published context for ${quoted(args.country)}. Use search_guides or list_topics.`, errorKind: "not_found" };
   }
-  if (name === "get_guide_card" || name === "get_guide_detail") {
-    const suffix = name === "get_guide_detail" ? "/detail.json" : ".json";
-    const data = await publicAssetJson(request, env, `/v1/${country}/${args.topic}${suffix}`);
-    return data ? { data } : { error: "No published guide for this country and topic. Use search_guides or list_topics.", errorKind: "not_found" };
+  if (entries.some(entry => entry.country === country && entry.topic === topic)) {
+    const data = await publicAssetJson(request, env, `/v1/${country}/${topic}${suffix}`);
+    if (data) return { data };
   }
-  const index = await publicAssetJson(request, env, "/v1/index.json");
-  if (!index || !Array.isArray(index.entries)) throw new PublicDataUnavailable();
-  const words = normalizedSearch(args.query ?? "").match(/[a-z0-9]+/g) ?? [];
-  const matches = index.entries.filter(entry => (!country || entry.country === country) && (!args.topic || entry.topic === args.topic))
-    .map(entry => {
-      const text = normalizedSearch([entry.country, entry.country_name, entry.topic, entry.question, entry.summary].join(" "));
-      return { entry, score: words.filter(word => text.includes(word)).length };
-    }).filter(row => !words.length || row.score > 0)
-    .sort((a, b) => b.score - a.score || a.entry.country.localeCompare(b.entry.country) || a.entry.topic.localeCompare(b.entry.topic));
-  return { data: { count: matches.length, returned: Math.min(matches.length, args.limit ?? 10), entries: matches.slice(0, args.limit ?? 10).map(row => row.entry) } };
+  const elsewhere = entries.filter(entry => entry.topic === topic).map(entry => entry.country).sort();
+  const here = entries.filter(entry => entry.country === country).map(entry => entry.topic).sort();
+  return { error: `No published guide for ${topic} in ${country}. Countries with a ${topic} guide: ${elsewhere.join(", ")}. Guides for ${country}: ${here.join(", ")}.`,
+    errorKind: "not_found", demand };
 }
 
-const mcpErrorKinds = new Set(["invalid_arguments", "not_found", "rate_limited", "limiter_unavailable", "data_unavailable", "internal_error"]);
+const mcpErrorKinds = new Set(["invalid_arguments", "not_found", "unknown_country", "unknown_topic", "rate_limited", "limiter_unavailable", "data_unavailable", "internal_error"]);
 
-async function recordMcpCall(request, env, name, outcome, errorKind = "") {
+async function recordMcpCall(request, env, name, outcome, errorKind = "", demand = "") {
   const userAgent = request.headers.get("User-Agent") ?? "";
   const isSmokeTest = userAgent === "GeoRutter-Metrics-Smoke";
   if (new URL(request.url).hostname !== (env.GEORUTTER_PREVIEW_HOST ?? "georutter.org")
@@ -162,7 +369,7 @@ async function recordMcpCall(request, env, name, outcome, errorKind = "") {
   let clientId = "";
   try { clientId = await dailyClientId(request, env.GEORUTTER_CLIENT_ID_SECRET); } catch { /* Optional. */ }
   const safeKind = outcome === "error" && mcpErrorKinds.has(errorKind) ? errorKind : "";
-  try { env.GEORUTTER_ANALYTICS.writeDataPoint({ indexes: [mcpPath], blobs: [mcpPath, client, "mcp", country, clientId, "", name, outcome, safeKind] }); }
+  try { env.GEORUTTER_ANALYTICS.writeDataPoint({ indexes: [mcpPath], blobs: [mcpPath, client, "mcp", country, clientId, "", name, outcome, safeKind, demand] }); }
   catch { /* Measurement must not interrupt the tool. */ }
 }
 
@@ -216,7 +423,7 @@ async function serveMcp(request, env, ctx) {
   const probe = request.headers.get("User-Agent") === "GeoRutter-Metrics-Smoke" ? { "X-GeoRutter-MCP-Rate-Limit": "active" } : {};
   try {
     const result = await callMcpTool(request, env, params.name, params.arguments ?? {});
-    ctx.waitUntil(recordMcpCall(request, env, params.name, result.error ? "error" : "ok", result.errorKind));
+    ctx.waitUntil(recordMcpCall(request, env, params.name, result.error ? "error" : "ok", result.errorKind, result.demand));
     return complete({ content: [{ type: "text", text: result.error ?? JSON.stringify(result.data) }], ...(result.error ? { isError: true } : {}) }, probe);
   } catch (error) {
     ctx.waitUntil(recordMcpCall(request, env, params.name, "error", error instanceof PublicDataUnavailable ? "data_unavailable" : "internal_error"));

@@ -46,7 +46,7 @@ PY</code></pre>
     <table>
       <thead><tr><th scope="col">Tool</th><th scope="col">Purpose</th></tr></thead>
       <tbody>
-        <tr><th scope="row"><code>search_guides</code></th><td>Find published guides by optional English keywords, country code and topic ID. Results are ranked by matched terms; the default limit is 10, maximum 50.</td></tr>
+        <tr><th scope="row"><code>search_guides</code></th><td>Find published guides by optional keywords (English, Spanish, German or French), country and topic. Results are ranked by matched words and topic phrases; a country named in the query ranks first. The default limit is 10, maximum 50.</td></tr>
         <tr><th scope="row"><code>get_guide_card</code></th><td>Read the concise card for a country and topic, including its answer, coverage and caveats.</td></tr>
         <tr><th scope="row"><code>get_guide_detail</code></th><td>Read the full detail, with evidence, access steps and additional sources.</td></tr>
         <tr><th scope="row"><code>get_country_context</code></th><td>Read shared public resources for a country.</td></tr>
@@ -54,6 +54,7 @@ PY</code></pre>
       </tbody>
     </table>
   </div>
+  <p>Tools accept a country as a two-letter code, an ISO3 code or a name (<code>es</code>, <code>DEU</code>, <code>uk</code>, <code>Spain</code>) and common ways of writing a topic. When they cannot resolve a value, the error lists the valid options.</p>
   <p>Use <code>search_guides</code> or <code>list_topics</code> first, then pass the country and topic to a card or detail tool. Tool calls use the same coverage limits and source dates described below.</p>
 
   <h2 id="countries">Compare the same topic across countries</h2>
