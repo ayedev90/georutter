@@ -18,7 +18,7 @@ const demandPaths = [
 ];
 const missingTopicPage = /^\/topics\/([a-z0-9-]{4,100})\/$/;
 // These are self-declared User-Agent names; verification() checks the address of some of them.
-const knownClient = /\b(ChatGPT-User|Claude-User|Claude-Agent|Perplexity-User|MistralAI-User|DuckAssistBot|OAI-SearchBot|Claude-SearchBot|PerplexityBot|Googlebot|Bingbot|Applebot|DuckDuckBot|Baiduspider|YandexBot|GPTBot|ClaudeBot|Google-CloudVertexBot|Google-InspectionTool|GoogleOther|Bytespider|CCBot|Meta-ExternalAgent|Meta-ExternalFetcher|FacebookBot|Amazonbot|SemrushBot|AhrefsBot|PetalBot|BLEXBot|DotBot|MJ12bot)\b/i;
+const knownClient = /\b(ChatGPT-User|Claude-User|Claude-Agent|Perplexity-User|MistralAI-User|DuckAssistBot|Google-Agent|Google-GeminiNotebook|OAI-SearchBot|Claude-SearchBot|PerplexityBot|Googlebot|Bingbot|Applebot|DuckDuckBot|Baiduspider|YandexBot|GPTBot|ClaudeBot|Google-CloudVertexBot|Google-InspectionTool|GoogleOther|Bytespider|CCBot|Meta-ExternalAgent|Meta-ExternalFetcher|FacebookBot|Amazonbot|SemrushBot|AhrefsBot|PetalBot|BLEXBot|DotBot|MJ12bot)\b/i;
 const automation = /\b(?:headlesschrome|phantomjs|selenium|playwright|puppeteer|webdriver|python-requests|urllib|curl|wget|scrapy|httpx|aiohttp|okhttp|go-http-client|apache-httpclient|node-fetch|axios|postmanruntime)\b|\b[\w.-]*(?:bot|crawler|spider)(?=\/|[;\s)]|$)/i;
 const chromiumOrSafari = /\bAppleWebKit\/[\d.]+/i;
 const browserEngine = /\b(?:Chrome|CriOS|Edg|EdgiOS|OPR|Version|FxiOS)\/[\d.]+/i;
@@ -71,6 +71,8 @@ const rangeLists = {
   googleother: googleRanges,
   "google-inspectiontool": googleRanges,
   "google-cloudvertexbot": googleRanges,
+  "google-agent": "https://developers.google.com/static/crawling/ipranges/user-triggered-agents.json",
+  "google-gemininotebook": "https://developers.google.com/static/crawling/ipranges/user-triggered-fetchers-google.json",
   bingbot: "https://www.bing.com/toolbox/bingbot.json",
   "mistralai-user": "https://mistral.ai/mistralai-user-ips.json",
   duckassistbot: "https://duckduckgo.com/duckassistbot.json",
